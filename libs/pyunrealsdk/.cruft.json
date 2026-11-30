@@ -1,0 +1,23 @@
+{
+  "template": "git@github.com:bl-sdk/common_dotfiles.git",
+  "commit": "86622ce16a73e4286684f9987d836abd9cf1b65a",
+  "checkout": null,
+  "context": {
+    "cookiecutter": {
+      "_jinja2_env_vars": {
+        "lstrip_blocks": true,
+        "trim_blocks": true
+      },
+      "_extensions": [
+        "cookiecutter.extensions.SlugifyExtension"
+      ],
+      "project_name": "pyunrealsdk",
+      "__project_slug": "pyunrealsdk",
+      "include_cpp": true,
+      "include_py": true,
+      "_template": "git@github.com:bl-sdk/common_dotfiles.git",
+      "_commit": "86622ce16a73e4286684f9987d836abd9cf1b65a"
+    }
+  },
+  "directory": null
+}

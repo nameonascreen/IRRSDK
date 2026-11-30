@@ -1,0 +1,17 @@
+# Incursion Red River SDK config. Paths are relative to this Plugins folder.
+
+[unrealsdk]
+# Key to open the in-game console (only used if the game doesn't already have one bound)
+console_key = "Tilde"
+console_log_level = "INFO"
+
+[pyunrealsdk]
+init_script = "../../../../sdk_mods/__main__.py"
+pyexec_root = "../../../../sdk_mods"
+
+[mod_manager]
+display_version = "0.1.0"
+# Optional - links shown on the SDK's own entry in the mods menu
+# mod_db_url = ""
+# release_api_url = ""
+# release_download_url = ""

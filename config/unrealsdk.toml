@@ -10,7 +10,7 @@ init_script = "../../../../sdk_mods/__main__.py"
 pyexec_root = "../../../../sdk_mods"
 
 [mod_manager]
-display_version = "1.0.0"
+display_version = "1.0.1"
 # Optional - links shown on the SDK's own entry in the mods menu
 # mod_db_url = ""
 # release_api_url = ""

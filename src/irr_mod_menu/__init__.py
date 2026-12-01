@@ -17,6 +17,7 @@ from unrealsdk import logging
 from unrealsdk.hooks import Block, Type, add_hook
 from unrealsdk.unreal import UObject, WeakPointer
 
+from . import updater
 from .screens import ScreenStack
 
 if TYPE_CHECKING:
@@ -107,7 +108,8 @@ class MainMenuInjection:
         content = menu.Content
         template = menu.Settings.ButtonTextBlock
         label = unrealsdk.construct_object(template.Class, menu.WidgetTree, "IRRSDK_VersionLabel", 0, template)
-        label.SetText(f"IRRSDK {sdk_version()}\nGame {game_version()}")
+        label.SetText(version_label_text())
+        version_labels.append(WeakPointer(label))
         label.SetAutoWrapText(False)
         try:
             label.SetJustification(unrealsdk.find_enum("/Script/Slate.ETextJustify")(2))
@@ -319,6 +321,41 @@ class MainMenuInjection:
         self.stack.push(ModListScreen(self))
 
     # endregion
+
+
+version_labels: list[WeakPointer] = []
+
+
+def version_label_text() -> str:
+    text = f"IRRSDK {sdk_version()}\nGame {game_version()}"
+    note = updater.status_text()
+    if note:
+        text += f"\n{note}"
+    return text
+
+
+def refresh_version_labels() -> None:
+    """Called (from the update thread) when the update status changes."""
+
+    def update() -> None:
+        alive = []
+        for weak in version_labels:
+            label = weak()
+            if label is None:
+                continue
+            try:
+                label.SetText(version_label_text())
+                alive.append(weak)
+            except Exception:  # noqa: BLE001
+                pass
+        version_labels[:] = alive
+
+    from .settings_screen import run_on_game_thread  # noqa: PLC0415
+
+    run_on_game_thread(update)
+
+
+updater.state.listeners.append(refresh_version_labels)
 
 
 def sdk_version() -> str:

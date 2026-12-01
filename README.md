@@ -39,6 +39,8 @@ If you've written BL3 or BL4 SDK mods, you already know how to write IRRSDK mods
 - **The full bl-sdk mod API.** This includes options (sliders, spinners, booleans, keybinds),
   `@hook` for any game function, `@keybind`, console commands, and settings that are saved
   automatically.
+- **Updates itself.** On startup IRRSDK checks for a newer release, and installs it in the
+  background. Restart the game to finish.
 - **Python console.** Run Python straight from the in-game console (`~`).
 - **Survives game patches.** Every engine address is found by byte signature at startup, with no
   hardcoded offsets, so most game updates don't break it.
@@ -64,6 +66,24 @@ If you've written BL3 or BL4 SDK mods, you already know how to write IRRSDK mods
 > same engine functions, and the SDK won't load while it's there.
 
 **To uninstall,** delete `dsound.dll`, the `Plugins` folder and `sdk_mods`.
+
+### Updating
+
+From 1.0.2 on, IRRSDK updates itself. Each time the game starts, it checks the
+[latest release](https://github.com/nameonascreen/IRRSDK/releases/latest). If there's a newer one,
+it downloads it, checks it against the release's SHA-256 file, and installs it. The main menu shows
+the progress under the version in the top right. Once it says **installed - restart the game**,
+restart and you're on the new version.
+
+- The SDK's DLLs are in use while the game runs, so they're renamed to `*.irrsdk.old` and the new
+  ones written next to them. The old copies are deleted on the next start.
+- Your mods and their settings (`sdk_mods\settings\`) are never touched.
+- To check again without restarting, run `irrsdk_update` in the console.
+- To turn it off, set `auto_update = false` under `[mod_manager]` in
+  `Test_C\Binaries\Win64\Plugins\unrealsdk.toml`. An update will reset this file to the
+  release's copy.
+
+Versions before 1.0.2 can't update themselves, so install 1.0.2 by hand once.
 
 ## 🎮 The mods menu
 
@@ -104,6 +124,7 @@ Press `~` to open the console.
 | `irrsdk_repo add <repo>` | Adds a mod repo. |
 | `irrsdk_repo remove <repo>` | Removes a mod repo. |
 | `irrsdk_repo list` | Lists the repos you've added. |
+| `irrsdk_update` | Checks for a newer IRRSDK and installs it. |
 
 ## 🛠 Writing mods
 
@@ -215,7 +236,7 @@ src/                                       becomes sdk_mods/
   __main__.py                              startup script (loads mods)
   mods_base/                               the mod API
   keybinds/                                native keybinds and the game-thread queue
-  irr_mod_menu/                            the MODS screen and the mod repo client
+  irr_mod_menu/                            the MODS screen, the mod repo client and the updater
   console_mod_menu/                        the `mods` console command
 config/unrealsdk.toml                      SDK config, which goes in Plugins/
 tools/                                     scripts for finding and regenerating signatures

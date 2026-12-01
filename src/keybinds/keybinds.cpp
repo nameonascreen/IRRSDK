@@ -24,6 +24,8 @@
 #include "unrealsdk/unreal/wrappers/wrapped_array.h"
 #include "unrealsdk/unrealsdk.h"
 
+#include <atomic>
+#include <mutex>
 #include <ranges>
 
 using namespace unrealsdk::memory;
@@ -300,6 +302,37 @@ void poll(UObject* viewport) {
 
 }  // namespace input
 
+namespace game_thread {
+
+// Callbacks queued from other threads, run at the start of the next frame
+std::mutex queue_mutex{};
+std::vector<pyunrealsdk::StaticPyObject> queue{};
+std::atomic<bool> has_queued{false};
+
+void run_queued(void) {
+    if (!has_queued.load()) {
+        return;
+    }
+    std::vector<pyunrealsdk::StaticPyObject> to_run{};
+    {
+        const std::lock_guard lock{queue_mutex};
+        to_run.swap(queue);
+        has_queued = false;
+    }
+    const py::gil_scoped_acquire gil{};
+    for (auto& callback : to_run) {
+        try {
+            callback();
+        } catch (const std::exception& ex) {
+            pyunrealsdk::logging::log_python_exception(ex);
+        }
+    }
+    // Release the python objects while we still hold the gil
+    to_run.clear();
+}
+
+}  // namespace game_thread
+
 namespace hook {
 
 using viewport_tick_func = void (*)(UObject* self, float delta_time);
@@ -317,6 +350,7 @@ const constinit Pattern<27> VIEWPORT_TICK_PATTERN{
 
 void viewport_tick_hook(UObject* self, float delta_time) {
     try {
+        game_thread::run_queued();
         input::poll(self);
     } catch (const std::exception& ex) {
         pyunrealsdk::logging::log_python_exception(ex);
@@ -385,6 +419,22 @@ PYBIND11_MODULE(keybinds, m) {
             });
         },
         "Deregisters all keybinds matching the given key.");
+
+    m.def(
+        "run_on_game_thread",
+        [](const py::object& callback) {
+            const std::lock_guard lock{game_thread::queue_mutex};
+            game_thread::queue.emplace_back(callback);
+            game_thread::has_queued = true;
+        },
+        "Queues a callback to run on the game thread, at the start of the next frame.\n"
+        "\n"
+        "Safe to call from any thread. Use this to touch unreal objects from a\n"
+        "background thread (e.g. after a download finishes).\n"
+        "\n"
+        "Args:\n"
+        "    callback: A no-arg callable.",
+        "callback"_a);
 
     m.def(
         "_deregister_all", []() { processing::all_keybinds.clear(); },

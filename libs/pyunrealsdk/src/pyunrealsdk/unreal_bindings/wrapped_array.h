@@ -62,6 +62,18 @@ void array_set(WrappedArray& arr, size_t idx, const py::object& value);
 void array_delete_range(WrappedArray& arr, size_t start, size_t stop);
 
 /**
+ * @brief Zeroes a range of entries, without destroying them.
+ * @note Used on slots whose contents were moved elsewhere, so they don't get destroyed twice.
+ */
+void array_zero_range(WrappedArray& arr, size_t start, size_t stop);
+
+/**
+ * @brief Changes the array's count without destroying or initializing any entries.
+ * @note The caller is responsible for every entry's lifetime.
+ */
+void array_raw_resize(WrappedArray& arr, size_t new_size);
+
+/**
  * @brief Iterator over arrays which returns python objects.
  */
 struct ArrayIterator {

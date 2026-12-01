@@ -54,6 +54,20 @@ void array_set(WrappedArray& arr, size_t idx, const py::object& value) {
         reinterpret_cast<uintptr_t>(arr.base.get()->data) + (arr.type->ElementSize() * idx), value);
 }
 
+void array_zero_range(WrappedArray& arr, size_t start, size_t stop) {
+    if (stop <= start) {
+        return;
+    }
+    auto element_size = arr.type->ElementSize();
+    auto data = reinterpret_cast<uintptr_t>(arr.base->data);
+    memset(reinterpret_cast<void*>(data + (start * element_size)), 0,
+           (stop - start) * element_size);
+}
+
+void array_raw_resize(WrappedArray& arr, size_t new_size) {
+    arr.base->resize(new_size, arr.type->ElementSize());
+}
+
 void array_delete_range(WrappedArray& arr, size_t start, size_t stop) {
     cast(arr.type, [&]<typename T>(const T* /*prop*/) {
         for (auto idx = start; idx < stop; idx++) {
@@ -75,7 +89,9 @@ void array_delete_range(WrappedArray& arr, size_t start, size_t stop) {
         memmove(reinterpret_cast<void*>(dest), reinterpret_cast<void*>(src), remaining_size);
     }
 
-    arr.resize(size - num_deleted);
+    // Everything in the range has been destroyed, and anything after it moved down - the tail
+    // slots are now stale copies, which must not get destroyed again
+    array_raw_resize(arr, size - num_deleted);
 }
 
 ArrayIterator::ArrayIterator(const WrappedArray& arr, size_t idx)

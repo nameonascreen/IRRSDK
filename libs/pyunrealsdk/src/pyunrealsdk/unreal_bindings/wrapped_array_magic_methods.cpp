@@ -212,19 +212,20 @@ WrappedArray& array_py_imul(WrappedArray& self, py::ssize_t other) {
         // Loop such that we're always adding elements to the end of the array
         // If we somehow error in the middle of the doing this, it'll leave us in a
         // stable state.
-        for (auto repetition = 0; repetition < other; repetition++) {
+        for (auto repetition = 1; repetition < other; repetition++) {
             for (size_t base_idx = 0; base_idx < size; base_idx++) {
                 auto copy_idx = (repetition * size) + base_idx;
 
+                array_raw_resize(self, copy_idx + 1);
+                array_zero_range(self, copy_idx, copy_idx + 1);
                 try {
                     self.set_at<T>(copy_idx, self.get_at<T>(base_idx));
                 } catch (...) {
                     // On exception, make sure to delete whatever value may have just been set
                     self.destroy_at<T>(copy_idx);
+                    array_raw_resize(self, copy_idx);
                     throw;
                 }
-
-                self.resize(copy_idx + 1);
             }
         }
     });

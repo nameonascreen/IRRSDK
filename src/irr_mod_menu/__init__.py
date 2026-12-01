@@ -27,7 +27,7 @@ __all__: tuple[str, ...] = (
     "__version_info__",
 )
 
-__version_info__: tuple[int, int] = (1, 0)
+__version_info__: tuple[int, int] = (2, 0)
 __version__: str = f"{__version_info__[0]}.{__version_info__[1]}"
 __author__: str = "IRRSDK"
 
@@ -261,6 +261,20 @@ class MainMenuInjection:
         self.hidden_children = None
 
     def open_mods_list(self) -> None:
+        menu = self.menu()
+        if menu is None:
+            return
+        try:
+            from .settings_screen import open_mods_screen  # noqa: PLC0415
+
+            open_mods_screen(menu)
+            return
+        except Exception:  # noqa: BLE001
+            logging.error("[irr_mod_menu] Failed to open the mods screen, using the simple list")
+            import traceback  # noqa: PLC0415
+
+            traceback.print_exc()
+
         from .screens import ModListScreen  # noqa: PLC0415
 
         self.stack.push(ModListScreen(self))
@@ -351,6 +365,8 @@ if _menu_cls is not None:
     for _menu in unrealsdk.find_all(_menu_cls, exact=False):
         if not _menu.Name.startswith("Default__"):
             inject(_menu)
+
+from . import settings_screen  # noqa: E402, F401  (registers hooks + console command)
 
 base_mod.components.append(base_mod.ComponentInfo("IRR Mod Menu", __version__))
 

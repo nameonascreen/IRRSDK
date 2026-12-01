@@ -52,7 +52,23 @@ void PropTraits<ZArrayProperty>::set(const ZArrayProperty* prop,
 
     cast(inner, [&arr, &value]<typename T>(const T* inner) {
         auto new_size = value.size();
-        arr->resize(new_size, inner->ElementSize());
+        auto old_size = arr->size();
+        auto element_size = inner->ElementSize();
+
+        // Destroy anything being dropped
+        for (size_t i = new_size; i < old_size; i++) {
+            destroy_property<T>(inner, 0,
+                                reinterpret_cast<uintptr_t>(arr->data) + (element_size * i));
+        }
+
+        arr->resize(new_size, element_size);
+
+        // New slots may hold stale bytes from old entries (slack isn't cleared), and setting a
+        // value releases whatever was there before - so zero them first
+        if (new_size > old_size) {
+            memset(reinterpret_cast<uint8_t*>(arr->data) + (element_size * old_size), 0,
+                   element_size * (new_size - old_size));
+        }
 
         for (size_t i = 0; i < new_size; i++) {
             set_property<T>(inner, 0,

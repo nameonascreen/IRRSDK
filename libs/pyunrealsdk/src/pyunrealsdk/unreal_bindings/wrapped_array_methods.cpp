@@ -51,6 +51,9 @@ void array_py_extend(WrappedArray& self, const py::sequence& values) {
     for (const auto& val : values) {
         // Set beyond the end of the array - we know the memory's reserved so it's safe.
         // This means we only up the size after having successfully added a new entry.
+        // Reserved memory isn't necessarily zeroed, and setting releases the old contents
+        array_raw_resize(self, idx + 1);
+        array_zero_range(self, idx, idx + 1);
         try {
             array_set(self, idx, val);
         } catch (...) {
@@ -58,9 +61,7 @@ void array_py_extend(WrappedArray& self, const py::sequence& values) {
             array_delete_range(self, idx, idx + 1);
             throw;
         }
-
-        // Since we previously reserved memory, this shouldn't cause re-allocations.
-        self.resize(++idx);
+        ++idx;
     }
 }
 
@@ -121,14 +122,17 @@ void array_py_insert(WrappedArray& self, py::ssize_t py_idx, const py::object& v
     auto remaining_size = (size - idx) * element_size;
     memmove(reinterpret_cast<void*>(src + element_size), reinterpret_cast<void*>(src),
             remaining_size);
+    // The slot's old contents now live in the next slot, so must not be released when setting
+    array_zero_range(self, idx, idx + 1);
 
     try {
         array_set(self, idx, value);
     } catch (...) {
+        cast(self.type, [&]<typename T>(const T* /*prop*/) { self.destroy_at<T>(idx); });
         // Move it all back
         memmove(reinterpret_cast<void*>(src), reinterpret_cast<void*>(src + element_size),
                 remaining_size);
-        self.resize(size);
+        array_raw_resize(self, size);
         throw;
     }
 }
@@ -231,7 +235,7 @@ void array_py_emplace_struct(WrappedArray& self,
         // Move it all back
         memmove(reinterpret_cast<void*>(src), reinterpret_cast<void*>(src + element_size),
                 remaining_size);
-        self.resize(size);
+        array_raw_resize(self, size);
         throw;
     }
 }

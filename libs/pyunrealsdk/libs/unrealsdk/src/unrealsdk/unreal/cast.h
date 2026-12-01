@@ -114,6 +114,25 @@ inline void default_cast_fallback(const T* obj) {
 #endif
 
 /**
+ * @brief Checks extra class names which share the layout of one of our types.
+ * @note UE5 split multicast delegates into inline/sparse variants. The inline variant has exactly the
+ *       same memory layout as the classic one (a TArray<FScriptDelegate> invocation list).
+ *
+ * @tparam T The type being matched.
+ * @param name The name of the class being matched.
+ * @return True if the name is an alias of the type.
+ */
+template <typename T>
+[[nodiscard]] inline bool cls_alias_matches(const FName& /*name*/) {
+    return false;
+}
+template <>
+[[nodiscard]] inline bool cls_alias_matches<ZMulticastDelegateProperty>(const FName& name) {
+    static const FName inline_name{L"MulticastInlineDelegateProperty"};
+    return name == inline_name;
+}
+
+/**
  * @brief Implementation of cast - kept private as it has less friendly args + template args.
  *
  * @tparam InputType The type of the input object.
@@ -165,7 +184,8 @@ void cast_impl(InputType* obj,
                       && (include_input_type
                           || !std::is_same_v<std::remove_const_t<InputType>, cls>)) {
             // If the class name matches
-            if (working_class->Name() == cls_fname<cls>()) {
+            if (working_class->Name() == cls_fname<cls>()
+                || cls_alias_matches<cls>(working_class->Name())) {
                 // Run the callback
                 if constexpr (std::is_const_v<InputType>) {
                     return func.template operator()<cls>(reinterpret_cast<const cls*>(obj));

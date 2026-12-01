@@ -5,7 +5,7 @@ Red River. The source for everything in this build is in this repository (https:
 
 | Component | Upstream | License | Modified? |
 |---|---|---|---|
-| unrealsdk | bl-sdk/unrealsdk | LGPL-3.0 | Yes: added `game/irr/` (IRR game hook), registered it in `game/selector.cpp`, added `IRRHook` as a friend in `structs/fname.h` and `structs/ftext.h`; `cast.h` also accepts `MulticastInlineDelegateProperty`; array property assignment destroys dropped entries and zeroes new ones |
+| unrealsdk | bl-sdk/unrealsdk | LGPL-3.0 | Yes: added `game/irr/` (IRR game hook), registered it in `game/selector.cpp`, added `IRRHook` as a friend in `structs/fname.h` and `structs/ftext.h`; `cast.h` also accepts `MulticastInlineDelegateProperty`; array property assignment destroys dropped entries and zeroes new ones; empty TMap/TSet properties are skipped instead of failing when structs are copied or destroyed |
 | pyunrealsdk | bl-sdk/pyunrealsdk | LGPL-3.0 | Yes: fixed array delete/insert/extend/repeat releasing or overwriting entries twice |
 | pluginloader (dsound.dll) | bl-sdk/pluginloader | GPL-3.0 | No |
 | mods_base | bl-sdk/mods_base | LGPL-3.0 | Yes: Incursion Red River game/tree, engine and player controller lookup, configurable mod DB / update URLs |

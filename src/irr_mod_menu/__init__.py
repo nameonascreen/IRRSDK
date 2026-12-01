@@ -8,6 +8,7 @@ style - from there you can open a mod to enable/disable it, and change its optio
 
 from __future__ import annotations
 
+import copy
 from typing import TYPE_CHECKING
 
 import unrealsdk
@@ -92,6 +93,42 @@ class MainMenuInjection:
         for child, layout in zip(after, saved_layouts, strict=True):
             self.apply_slot_layout(box.AddChildToVerticalBox(child), layout)
 
+        try:
+            self.add_version_label(menu)
+        except Exception:  # noqa: BLE001
+            logging.dev_warning("[irr_mod_menu] Couldn't add the version label")
+            import traceback  # noqa: PLC0415
+
+            traceback.print_exc()
+
+    @staticmethod
+    def add_version_label(menu: UObject) -> None:
+        """Shows the IRRSDK and game versions in the top right of the main menu."""
+        content = menu.Content
+        template = menu.Settings.ButtonTextBlock
+        label = unrealsdk.construct_object(template.Class, menu.WidgetTree, "IRRSDK_VersionLabel", 0, template)
+        label.SetText(f"IRRSDK {sdk_version()}\nGame {game_version()}")
+        label.SetAutoWrapText(False)
+        try:
+            label.SetJustification(unrealsdk.find_enum("/Script/Slate.ETextJustify")(2))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            font = copy.copy(label.Font)
+            font.Size = max(10, int(font.Size * 0.6))
+            label.SetFont(font)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            label.SetRenderOpacity(0.7)
+        except Exception:  # noqa: BLE001
+            pass
+
+        slot = content.AddChildToOverlay(label)
+        slot.SetHorizontalAlignment(unrealsdk.find_enum("/Script/SlateCore.EHorizontalAlignment")(3))
+        slot.SetVerticalAlignment(unrealsdk.find_enum("/Script/SlateCore.EVerticalAlignment")(1))
+        slot.SetPadding(unrealsdk.make_struct("/Script/SlateCore.Margin", Left=0.0, Top=24.0, Right=32.0, Bottom=0.0))
+
     # region Widget helpers
 
     @staticmethod
@@ -102,7 +139,9 @@ class MainMenuInjection:
         layout: dict[str, object] = {}
         for prop in ("Padding", "Size", "HorizontalAlignment", "VerticalAlignment"):
             try:
-                layout[prop] = getattr(slot, prop)
+                # Copy structs - the slot is destroyed when its widget is removed from the panel
+                value = getattr(slot, prop)
+                layout[prop] = copy.copy(value) if hasattr(value, "_type") else value
             except AttributeError:
                 pass
         return layout
@@ -280,6 +319,30 @@ class MainMenuInjection:
         self.stack.push(ModListScreen(self))
 
     # endregion
+
+
+def sdk_version() -> str:
+    version = str(base_mod.version)
+    return version if version.startswith("v") or not version[:1].isdigit() else f"v{version}"
+
+
+def game_version() -> str:
+    """The game's version, as set in its project settings (falling back to the engine build)."""
+    try:
+        settings = unrealsdk.find_object(
+            "GeneralProjectSettings",
+            "/Script/EngineSettings.Default__GeneralProjectSettings",
+        )
+        version = str(settings.ProjectVersion)
+        if version and version != "1.0.0.0":
+            return f"v{version}"
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        lib = unrealsdk.find_class("KismetSystemLibrary").ClassDefaultObject
+        return str(lib.GetBuildVersion())
+    except Exception:  # noqa: BLE001
+        return "Unknown"
 
 
 # Main menu address -> injection

@@ -1566,6 +1566,7 @@ class ModsScreen:
             if getattr(cache, "last_wall_refresh", 0) else "Mods haven't been loaded yet."
         )
         manage.rows.append(self.refresh_button(status))
+        manage.rows.append(self.update_all_button(repos.cache.all_mods()))
         manage.rows.append(
             RowSpec(
                 "browse.add",
@@ -1583,6 +1584,33 @@ class ModsScreen:
             ),
         )
         return [browse, manage]
+
+    def update_all_button(self, mods: Sequence[repos.RepoMod]) -> RowSpec:
+        outdated = [m for m in mods if m.is_installed and m.has_update and m.id not in self.busy]
+        if outdated:
+            names = "\n".join(f"{m.name}: {m.installed_version} -> {m.version}" for m in outdated)
+            description = f"Updates every mod with a newer version available.\n\n{names}"
+        else:
+            description = "Updates every mod with a newer version available.\n\nEverything is up to date."
+        return RowSpec(
+            "browse.update_all",
+            "Update All",
+            description=description,
+            options=["Update All"],
+            value=-1,
+            is_button=True,
+            disabled=not outdated,
+            disabled_reason="Everything is up to date.",
+            on_commit=lambda _v: self.update_all(mods),
+        )
+
+    def update_all(self, mods: Sequence[repos.RepoMod]) -> None:
+        outdated = [m for m in mods if m.is_installed and m.has_update and m.id not in self.busy]
+        if not outdated:
+            self.notify("Everything is up to date.")
+            return
+        for mod in outdated:
+            self.start_install(mod)
 
     def refresh_button(self, status: str) -> RowSpec:
         return RowSpec(
@@ -1640,6 +1668,7 @@ class ModsScreen:
 
         manage = Section("Repository" if repo is not None else "Manage")
         manage.rows.append(self.refresh_button("Checking for mods..." if repos.cache.is_refreshing else ""))
+        manage.rows.append(self.update_all_button(mods))
         if repo is not None and not repo.is_default:
             manage.rows.append(
                 RowSpec(

@@ -279,6 +279,8 @@ class RepoCache:
     repos: list[Repo]
     is_refreshing: bool
     last_refresh: float
+    # time.time() of the last refresh, for showing when it was
+    last_wall_refresh: float
     _lock: threading.Lock
     _listeners: list[Callable[[], None]]
 
@@ -286,6 +288,7 @@ class RepoCache:
         self.repos = []
         self.is_refreshing = False
         self.last_refresh = 0
+        self.last_wall_refresh = 0
         self._lock = threading.Lock()
         self._listeners = []
 
@@ -328,6 +331,7 @@ class RepoCache:
             self.repos = repos
             self.is_refreshing = False
             self.last_refresh = time.monotonic()
+            self.last_wall_refresh = time.time()
 
         for callback in list(self._listeners):
             try:

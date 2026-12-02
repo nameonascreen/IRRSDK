@@ -60,6 +60,8 @@ HOOK_ID = "irr_mod_menu_settings"
 
 TAB_INSTALLED = "IRRSDK_Installed"
 TAB_BROWSE = "IRRSDK_Browse"
+# The Browse tab's "every repository" view
+ALL_REPOS = "*all*"
 
 # Buttons on the settings screen which make no sense for mods
 HIDDEN_WIDGETS = ("Save", "Reset", "Load", "Import", "Export", "ApplyBox", "AISettingsBox")
@@ -599,6 +601,8 @@ class ModsScreen:
     detail_infos: set[int]
     # Mods uninstalled this session (kept as a safety net in case one couldn't fully unload)
     uninstalled: set[str]
+    # What the Browse tab shows: None (the repositories), ALL_REPOS, or a repository's spec
+    browse_view: str | None
     header_button: WeakPointer | None
     row_class: UObject | None
     header_class: UObject | None
@@ -616,6 +620,7 @@ class ModsScreen:
         self.row_class = None
         self.header_class = None
         self.busy = set()
+        self.browse_view = None
 
         settings_cls = unrealsdk.find_class(WB_SETTINGS)
         widget = widget_lib().Create(owner, settings_cls, owner.GetOwningPlayer())
@@ -1428,31 +1433,114 @@ class ModsScreen:
         except Exception:  # noqa: BLE001
             logging.dev_warning(traceback.format_exc())
 
-    def rebuild_browse(self) -> None:
+    # The Browse tab has two levels: the repositories, and one repository's (or all of their) mods.
+    # browse_view is None for the repository list, ALL_REPOS, or a repository's spec.
+
+    def open_browse_view(self, view: str | None) -> None:
+        """Switches the Browse tab to a repository's mods (or back to the list)."""
+
+        def switch() -> None:
+            if not self.is_valid():
+                return
+            self.browse_view = view
+            self.clear_browse_details()
+            self.rebuild_browse(animate=True)
+
+        # Not while the click that asked for it is still being handled by the row
+        run_on_game_thread(switch)
+
+    def clear_browse_details(self) -> None:
+        page = self.get_page(TAB_BROWSE)
+        info = page.WB_SettingInfo if page is not None else None
+        if info is not None and info._get_address() in self.detail_infos:
+            self.show_details(page, "", "", [])
+            info.SetVisibility(enum(SLATE_VISIBILITY).Collapsed)
+
+    def rebuild_browse(self, animate: bool = False) -> None:
+        view = getattr(self, "browse_view", None)
         cache = repos.cache
-        manage = Section("Repositories")
+        repo_list = cache.repos or [
+            repos.Repo(spec=s, index_url="", is_default=d) for s, d in repos.all_repo_specs()
+        ]
+        if view is not None and view != ALL_REPOS and not any(r.spec == view for r in repo_list):
+            # The repository was removed
+            view = self.browse_view = None
+        sections = self.browse_list(repo_list) if view is None else self.browse_mods(view, repo_list)
+        self.populate(TAB_BROWSE, sections)
+        if animate:
+            page = self.get_page(TAB_BROWSE)
+            container = page.SettingsContainer if page is not None else None
+            if container is not None:
+                reveal_rows([container.GetChildAt(i) for i in range(container.GetChildrenCount())])
 
-        if cache.is_refreshing:
-            status = "Checking repositories for mods..."
-        elif cache.last_refresh == 0:
-            status = "Mods haven't been loaded yet."
-        else:
-            total = len(cache.all_mods())
-            status = f"Found {total} mod{'s' if total != 1 else ''}."
+    @staticmethod
+    def mod_summary(mods: Sequence[repos.RepoMod]) -> tuple[str, tuple[float, float, float] | None, str]:
+        """The value text/colour for a list of mods, and a longer description of them."""
+        installed = sum(1 for m in mods if m.is_installed)
+        updates = sum(1 for m in mods if m.is_installed and m.has_update)
+        count = f"{len(mods)} Mod{'s' if len(mods) != 1 else ''}"
+        detail = [f"{count}, {installed} installed."]
+        if updates:
+            detail.append(f"{updates} update{'s' if updates != 1 else ''} available.")
+            return f"{updates} Update{'s' if updates != 1 else ''}", AMBER, " ".join(detail)
+        return count, None, " ".join(detail)
 
-        manage.rows.append(
+    def browse_list(self, repo_list: list[repos.Repo]) -> list[Section]:
+        """The top level: every repository (and all of them together) as a button into its mods."""
+        cache = repos.cache
+        loading = cache.is_refreshing or cache.last_refresh == 0
+
+        browse = Section("Browse")
+        all_mods = cache.all_mods()
+        value, color, detail = self.mod_summary(all_mods)
+        if loading and not all_mods:
+            value, color, detail = "Loading...", None, "Checking repositories for mods..."
+        browse.rows.append(
             RowSpec(
-                "browse.refresh",
-                "Refresh",
-                description=f"Downloads the latest mod lists from every repository.\n\n{status}",
-                options=["Refresh"],
-                value=-1,
-                is_button=True,
-                disabled=cache.is_refreshing,
-                disabled_reason="Already refreshing.",
-                on_commit=lambda _v: self.refresh_repos(),
+                "browse.all",
+                "All Mods",
+                description=f"Every mod from all of your repositories.\n\n{detail}",
+                options=[value],
+                value=0,
+                arrows=False,
+                value_colors={0: color} if color else {},
+                on_click=lambda: self.open_browse_view(ALL_REPOS),
             ),
         )
+
+        for i, repo in enumerate(repo_list):
+            lines = [repo.spec]
+            if repo.description:
+                lines.append(plain(repo.description))
+            if repo.error:
+                value, color = "Unavailable", RED
+                lines.append(f"Couldn't load this repository: {repo.error}")
+            elif not repo.loaded:
+                value, color = "Loading...", None
+            else:
+                value, color, detail = self.mod_summary(repo.mods)
+                lines.append(detail)
+            if repo.is_default:
+                lines.append("This is the default repository.")
+            browse.rows.append(
+                RowSpec(
+                    f"browse.repo{i}",
+                    repo.display_name,
+                    description="\n\n".join(lines),
+                    options=[value],
+                    value=0,
+                    arrows=False,
+                    value_colors={0: color} if color else {},
+                    on_click=lambda spec=repo.spec: self.open_browse_view(spec),
+                ),
+            )
+
+        manage = Section("Manage")
+        status = "Checking repositories for mods..." if cache.is_refreshing else (
+            f"Last checked {time.strftime('%H:%M', time.localtime(cache.last_wall_refresh))}."
+            if getattr(cache, "last_wall_refresh", 0) else "Mods haven't been loaded yet."
+        )
+        manage.rows.append(self.refresh_button(status))
         manage.rows.append(
             RowSpec(
                 "browse.add",
@@ -1460,7 +1548,7 @@ class ModsScreen:
                 description=(
                     "Adds another mod repository, so its mods show up here.\n\n"
                     "Copy the repository's address first (for example "
-                    "https://github.com/owner/repo, or just owner/repo), then press Paste.\n\n"
+                    "https://github.com/owner/repo, or just owner/repo), then press this.\n\n"
                     "You can also use the console: irrsdk_repo add owner/repo"
                 ),
                 options=["Paste"],
@@ -1469,83 +1557,84 @@ class ModsScreen:
                 on_commit=lambda _v: self.add_repo_from_clipboard(),
             ),
         )
+        return [browse, manage]
 
-        repo_sections: list[Section] = []
-        repo_list = cache.repos or [
-            repos.Repo(spec=s, index_url="", is_default=d) for s, d in repos.all_repo_specs()
-        ]
-        for i, repo in enumerate(repo_list):
-            details = [repo.spec]
-            if repo.description:
-                details.append(repo.description)
-            if repo.error:
-                details.append(f"Error: {repo.error}")
-            elif repo.loaded:
-                details.append(f"{len(repo.mods)} mod{'s' if len(repo.mods) != 1 else ''}.")
-            if repo.is_default:
-                manage.rows.append(
-                    RowSpec(
-                        f"browse.repo{i}",
-                        repo.display_name,
-                        description="\n\n".join([*details, "This is the default repository."]),
-                        options=["Default"],
-                        arrows=False,
-                        value=0,
-                        disabled=True,
-                        disabled_reason="The default repository can't be removed.",
-                    ),
-                )
+    def refresh_button(self, status: str) -> RowSpec:
+        return RowSpec(
+            "browse.refresh",
+            "Refresh",
+            description=f"Downloads the latest mod lists from every repository.\n\n{status}",
+            options=["Refresh"],
+            value=-1,
+            is_button=True,
+            disabled=repos.cache.is_refreshing,
+            disabled_reason="Already refreshing.",
+            on_commit=lambda _v: self.refresh_repos(),
+        )
+
+    def browse_mods(self, view: str, repo_list: list[repos.Repo]) -> list[Section]:
+        """One repository's mods, or (ALL_REPOS) every repository's."""
+        back = Section(
+            "",
+            [
+                RowSpec(
+                    "browse.back",
+                    "Back To Repositories",
+                    description="Back to the list of repositories.",
+                    options=["Back"],
+                    value=-1,
+                    is_button=True,
+                    on_commit=lambda _v: self.open_browse_view(None),
+                ),
+            ],
+        )
+
+        if view == ALL_REPOS:
+            repo = None
+            title = "All Mods"
+            mods = sorted(repos.cache.all_mods(), key=lambda m: m.name.lower())
+            show_source = len(repo_list) > 1
+        else:
+            repo = next(r for r in repo_list if r.spec == view)
+            title = repo.display_name
+            mods = sorted(repo.mods, key=lambda m: m.name.lower())
+            show_source = False
+
+        listing = Section(title)
+        listing.rows.extend(self.repo_mod_row(mod, show_source=show_source) for mod in mods)
+        if not listing.rows:
+            if repo is not None and repo.error:
+                label, why = "Couldn't Load This Repository", repo.error
+            elif repos.cache.is_refreshing or (repo is not None and not repo.loaded):
+                label, why = "Loading...", "Checking for mods..."
             else:
+                label, why = "No Mods", "There aren't any mods here yet."
+            listing.rows.append(
+                RowSpec("browse.empty", label, description=why, options=[""], arrows=False, disabled=True),
+            )
 
-                def show_repo(repo: repos.Repo = repo, details: list[str] = details) -> None:
-                    page = self.get_page(TAB_BROWSE)
-                    if page is None:
-                        return
-                    remove = RowSpec(
-                        f"browse.repo.remove.{repo.spec}",
-                        "Remove Repository",
-                        is_button=True,
-                        on_commit=lambda _v: self.remove_repo(repo.spec),
-                    )
-                    self.show_details(
-                        page, repo.display_name, "\n\n".join(details), [Section("", [remove])],
-                    )
+        manage = Section("Repository" if repo is not None else "Manage")
+        manage.rows.append(self.refresh_button("Checking for mods..." if repos.cache.is_refreshing else ""))
+        if repo is not None and not repo.is_default:
+            manage.rows.append(
+                RowSpec(
+                    f"browse.repo.remove.{repo.spec}",
+                    "Remove Repository",
+                    description=f"Removes {repo.spec} from your repositories. Mods you've installed from it stay installed.",
+                    options=["Remove"],
+                    value=-1,
+                    is_button=True,
+                    on_commit=lambda _v, spec=repo.spec: self.remove_repo(spec),
+                ),
+            )
+        return [back, listing, manage]
 
-                manage.rows.append(
-                    RowSpec(
-                        f"browse.repo{i}",
-                        repo.display_name,
-                        description="\n\n".join(details),
-                        options=["Added"],
-                        value=0,
-                        arrows=False,
-                        on_click=show_repo,
-                    ),
-                )
-
-            if not repo.loaded:
-                continue
-            section = Section(repo.display_name)
-            for mod in repo.mods:
-                section.rows.append(self.repo_mod_row(mod))
-            if not section.rows:
-                section.rows.append(
-                    RowSpec(
-                        f"browse.repo{i}.empty",
-                        "No mods",
-                        options=["-"],
-                        arrows=False,
-                        disabled=True,
-                    ),
-                )
-            repo_sections.append(section)
-
-        self.populate(TAB_BROWSE, [manage, *repo_sections])
-
-    def repo_mod_row(self, mod: repos.RepoMod) -> RowSpec:
+    def repo_mod_row(self, mod: repos.RepoMod, show_source: bool = False) -> RowSpec:
         installed = mod.installed_version
         lines = [plain(mod.description)] if mod.description else []
         lines.append(f"Version {mod.version} by {mod.author}")
+        if show_source:
+            lines.append(f"From {mod.repo.display_name}")
         if installed is not None:
             lines.append(f"Installed: {installed}")
 

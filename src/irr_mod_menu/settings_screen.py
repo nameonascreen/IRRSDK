@@ -361,6 +361,8 @@ class RowSpec:
     value_colors: dict[int, tuple[float, float, float]] = field(default_factory=dict)
     # The text block showing the value on a button, so it can be updated in place
     value_widget: WeakPointer | None = None
+    # A number to show in a yellow badge filling the button's cut corner (0 = no badge)
+    badge: int = 0
 
 
 @dataclass
@@ -900,6 +902,12 @@ class ModsScreen:
                 spec.value_widget = WeakPointer(value_widget)
         except Exception:  # noqa: BLE001
             logging.dev_warning(traceback.format_exc())
+
+        if spec.badge > 0:
+            try:
+                add_corner_badge(page, button, spec.badge)
+            except Exception:  # noqa: BLE001
+                logging.dev_warning(traceback.format_exc())
 
         if spec.disabled or (spec.on_click is None and spec.on_commit is None):
             button.SetIsEnabled(False)
@@ -1474,16 +1482,15 @@ class ModsScreen:
                 reveal_rows([container.GetChildAt(i) for i in range(container.GetChildrenCount())])
 
     @staticmethod
-    def mod_summary(mods: Sequence[repos.RepoMod]) -> tuple[str, tuple[float, float, float] | None, str]:
-        """The value text/colour for a list of mods, and a longer description of them."""
+    def mod_summary(mods: Sequence[repos.RepoMod]) -> tuple[str, int, str]:
+        """The value text for a list of mods, how many have updates, and a longer description."""
         installed = sum(1 for m in mods if m.is_installed)
         updates = sum(1 for m in mods if m.is_installed and m.has_update)
         count = f"{len(mods)} Mod{'s' if len(mods) != 1 else ''}"
         detail = [f"{count}, {installed} installed."]
         if updates:
             detail.append(f"{updates} update{'s' if updates != 1 else ''} available.")
-            return f"{updates} Update{'s' if updates != 1 else ''}", AMBER, " ".join(detail)
-        return count, None, " ".join(detail)
+        return count, updates, " ".join(detail)
 
     def browse_list(self, repo_list: list[repos.Repo]) -> list[Section]:
         """The top level: every repository (and all of them together) as a button into its mods."""
@@ -1492,9 +1499,9 @@ class ModsScreen:
 
         browse = Section("Browse")
         all_mods = cache.all_mods()
-        value, color, detail = self.mod_summary(all_mods)
+        value, updates, detail = self.mod_summary(all_mods)
         if loading and not all_mods:
-            value, color, detail = "Loading...", None, "Checking repositories for mods..."
+            value, updates, detail = "Loading...", 0, "Checking repositories for mods..."
         browse.rows.append(
             RowSpec(
                 "browse.all",
@@ -1503,7 +1510,7 @@ class ModsScreen:
                 options=[value],
                 value=0,
                 arrows=False,
-                value_colors={0: color} if color else {},
+                badge=updates,
                 on_click=lambda: self.open_browse_view(ALL_REPOS),
             ),
         )
@@ -1512,13 +1519,14 @@ class ModsScreen:
             lines = [repo.spec]
             if repo.description:
                 lines.append(plain(repo.description))
+            color, updates = None, 0
             if repo.error:
                 value, color = "Unavailable", RED
                 lines.append(f"Couldn't load this repository: {repo.error}")
             elif not repo.loaded:
-                value, color = "Loading...", None
+                value = "Loading..."
             else:
-                value, color, detail = self.mod_summary(repo.mods)
+                value, updates, detail = self.mod_summary(repo.mods)
                 lines.append(detail)
             if repo.is_default:
                 lines.append("This is the default repository.")
@@ -1531,6 +1539,7 @@ class ModsScreen:
                     value=0,
                     arrows=False,
                     value_colors={0: color} if color else {},
+                    badge=updates,
                     on_click=lambda spec=repo.spec: self.open_browse_view(spec),
                 ),
             )
@@ -1805,6 +1814,113 @@ class ModsScreen:
 
 screen: ModsScreen | None = None
 
+
+# region Corner badge
+
+# The badge is a yellow triangle filling the button's cut top-right corner (and a little more, so
+# a number fits), with the number on it
+BADGE_SIZE = 34.0
+BADGE_FONT_SIZE = 13
+BADGE_TEXT = (0.06, 0.05, 0.03)
+_badge_texture: list[WeakPointer] = []
+
+
+def badge_png(size: int = 64, samples: int = 4) -> bytes:
+    """A white right triangle in the top-right corner of a transparent square, antialiased."""
+    import struct  # noqa: PLC0415
+    import zlib  # noqa: PLC0415
+
+    rows = []
+    for y in range(size):
+        row = bytearray([0])  # filter: none
+        for x in range(size):
+            inside = sum(
+                1
+                for sy in range(samples)
+                for sx in range(samples)
+                if (x + (sx + 0.5) / samples) >= (y + (sy + 0.5) / samples)
+            )
+            row += bytes([255, 255, 255, round(255 * inside / samples**2)])
+        rows.append(bytes(row))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(b"".join(rows)))
+        + chunk(b"IEND", b"")
+    )
+
+
+def badge_texture(world_context: UObject) -> UObject | None:
+    texture = _badge_texture[0]() if _badge_texture else None
+    if texture is not None:
+        return texture
+    import tempfile  # noqa: PLC0415
+
+    path = Path(tempfile.gettempdir()) / "IRRSDK" / "mod_menu_badge.png"
+    data = badge_png()
+    if not path.exists() or path.read_bytes() != data:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    lib = unrealsdk.find_class("KismetRenderingLibrary").ClassDefaultObject
+    texture = lib.ImportFileAsTexture2D(world_context, str(path))
+    if texture is None:
+        return None
+    _badge_texture[:] = [WeakPointer(texture)]
+    return texture
+
+
+def add_corner_badge(page: UObject, button: UObject, count: int) -> None:
+    """Fills a main menu button's cut corner with a yellow badge showing a number."""
+    overlay = getattr(button, "Overlay_1", None)
+    texture = badge_texture(page)
+    if overlay is None or texture is None:
+        return
+    tree = button.WidgetTree
+    h_right = enum("/Script/SlateCore.EHorizontalAlignment")(3)
+    v_top = enum("/Script/SlateCore.EVerticalAlignment")(1)
+
+    badge = unrealsdk.construct_object("/Script/UMG.Overlay", tree)
+    size = unrealsdk.construct_object("/Script/UMG.SizeBox", tree)
+    size.SetWidthOverride(BADGE_SIZE)
+    size.SetHeightOverride(BADGE_SIZE)
+    image = unrealsdk.construct_object("/Script/UMG.Image", tree)
+    image.SetBrushFromTexture(texture, False)
+    image.SetColorAndOpacity(make_struct("/Script/CoreUObject.LinearColor", R=AMBER[0], G=AMBER[1], B=AMBER[2], A=1.0))
+    size.AddChild(image)
+    badge.AddChild(size)
+
+    template = getattr(button, "ButtonTextBlock", None)
+    if template is not None:
+        number = unrealsdk.construct_object(template.Class, tree, template_obj=template)
+        # The copy keeps the template's slot - drop it before adding it anywhere
+        number.Slot = None
+    else:
+        number = unrealsdk.construct_object("/Script/UMG.TextBlock", tree)
+    with_suppress(lambda: number.SetAutoWrapText(False))
+    try:
+        font = number.Font
+        font.Size = BADGE_FONT_SIZE
+        number.SetFont(font)
+    except Exception:  # noqa: BLE001
+        pass
+    set_value_text(number, str(count) if count < 100 else "99+", BADGE_TEXT)
+    number_slot = badge.AddChildToOverlay(number)
+    number_slot.SetHorizontalAlignment(h_right)
+    number_slot.SetVerticalAlignment(v_top)
+    number_slot.SetPadding(make_struct("/Script/SlateCore.Margin", Left=0.0, Top=0.0, Right=4.0, Bottom=0.0))
+
+    slot = overlay.AddChildToOverlay(badge)
+    slot.SetHorizontalAlignment(h_right)
+    slot.SetVerticalAlignment(v_top)
+    badge.SetVisibility(enum(SLATE_VISIBILITY).HitTestInvisible)
+
+
+# endregion
 
 REVEAL_TIME = 0.16
 REVEAL_STAGGER = 0.04

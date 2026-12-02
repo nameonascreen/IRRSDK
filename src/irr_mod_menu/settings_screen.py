@@ -1874,11 +1874,26 @@ def badge_texture(world_context: UObject) -> UObject | None:
     return texture
 
 
+def button_overlay(button: UObject) -> UObject | None:
+    """The overlay filling a main menu button's border (the button's widgets aren't all exposed as
+    properties, so it's found by walking up from the label)."""
+    widget = getattr(button, "ButtonTextBlock", None)
+    for _ in range(8):
+        if widget is None:
+            return None
+        parent = widget.GetParent()
+        if parent is not None and parent.Class.Name == "Border" and widget.Class.Name == "Overlay":
+            return widget
+        widget = parent
+    return None
+
+
 def add_corner_badge(page: UObject, button: UObject, count: int) -> None:
     """Fills a main menu button's cut corner with a yellow badge showing a number."""
-    overlay = getattr(button, "Overlay_1", None)
+    overlay = button_overlay(button)
     texture = badge_texture(page)
     if overlay is None or texture is None:
+        logging.dev_warning(f"[Mods] Couldn't add a badge (overlay {overlay is not None}, texture {texture is not None})")
         return
     tree = button.WidgetTree
     h_right = enum("/Script/SlateCore.EHorizontalAlignment")(3)

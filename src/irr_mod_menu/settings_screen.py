@@ -1268,6 +1268,8 @@ class ModsScreen:
                 if not mod.enabling_locked:
                     status.value_colors = {0: RED, 1: GREEN}
                 status.on_click = lambda mod=mod, i=i: self.show_mod(mod, i)
+                if self.available_update(mod) is not None:
+                    status.badge = 1
                 inner = status.on_commit
 
                 def toggled(v: Any, inner: Any = inner, mod: Mod = mod, i: int = i) -> None:
@@ -1295,6 +1297,17 @@ class ModsScreen:
                 self.show_details(page, "", "", [])
                 info.SetVisibility(enum(SLATE_VISIBILITY).Collapsed)
 
+    @staticmethod
+    def available_update(mod: Mod) -> repos.RepoMod | None:
+        """The repository copy of an installed mod, if it's newer than the installed one."""
+        mod_id = mod_id_of(mod)
+        if mod_id is None:
+            return None
+        for repo_mod in repos.cache.all_mods():
+            if repo_mod.id == mod_id and repo_mod.has_update:
+                return repo_mod
+        return None
+
     def show_mod(self, mod: Mod, index: int, toggled_now: bool = False) -> None:
         """
         Shows a mod's details. toggled_now: redrawing it because its status was just changed - no
@@ -1306,6 +1319,9 @@ class ModsScreen:
         self.shown_mod = mod
         info = plain(mod.description)
         byline = f"Version {mod.version}\nBy {mod.author}"
+        update = self.available_update(mod)
+        if update is not None:
+            byline += f"\n\nVersion {update.version} is available - update it from the Browse tab."
         description = f"{info}\n\n{byline}" if info else byline
         sections = mod_sections(mod, index)
         # The status row in the details mirrors the list, so changes there update the list too
@@ -1724,7 +1740,9 @@ class ModsScreen:
 
     def on_repos_refreshed(self) -> None:
         """Called on the refresh thread."""
+        # Both tabs show which mods have updates
         run_on_game_thread(self.safe_rebuild_browse)
+        run_on_game_thread(self.safe_rebuild_installed)
 
     def safe_rebuild_browse(self) -> None:
         if self.is_valid():

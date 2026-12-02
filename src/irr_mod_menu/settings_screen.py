@@ -1286,17 +1286,29 @@ class ModsScreen:
         description = f"{info}\n\n{byline}" if info else byline
         sections = mod_sections(mod, index)
         # The status row in the details mirrors the list, so changes there update the list too
-        status = sections[0].rows[0]
+        status = sections[0].rows.pop(0)
         inner = status.on_commit
         if inner is not None:
 
             def toggled(v: Any, inner: Any = inner) -> None:
                 inner(v)
                 self.update_mod_button(mod, index)
+                # Show/hide the options - after this commit has finished with the row it came from
+                run_on_game_thread(lambda: self.reshow_mod(mod, index))
 
             status.on_commit = toggled
-        sections[0].title = ""
-        self.show_details(page, mod.name, description, sections, self.uninstall_button(mod))
+        # A disabled mod's options are hidden; an enabled mod's sit below the status, under their
+        # own header as a divider
+        if mod.is_enabled:
+            sections[0].title = "Options"
+            shown = [Section("", [status]), *sections]
+        else:
+            shown = [Section("", [status])]
+        self.show_details(page, mod.name, description, shown, self.uninstall_button(mod))
+
+    def reshow_mod(self, mod: Mod, index: int) -> None:
+        if self.is_valid() and getattr(self, "shown_mod", None) is mod:
+            self.show_mod(mod, index)
 
     def set_header_button(self, page: UObject, info: UObject, spec: RowSpec | None) -> None:
         """Puts a button in the top right corner of the info panel (or removes it)."""

@@ -10,7 +10,7 @@ init_script = "../../../../sdk_mods/__main__.py"
 pyexec_root = "../../../../sdk_mods"
 
 [mod_manager]
-display_version = "1.0.2"
+display_version = "1.0.3"
 # Check GitHub for a newer IRRSDK on startup, and install it (takes effect after a restart)
 auto_update = true
 # Optional - links shown on the SDK's own entry in the mods menu

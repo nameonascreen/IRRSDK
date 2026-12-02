@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import ctypes
 import threading
+import time
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -1169,10 +1170,13 @@ class ModsScreen:
         description: str,
         sections: list[Section],
         header_button: RowSpec | None = None,
-    ) -> None:
+        animate: bool = True,
+    ) -> UObject | None:
         """
         Shows a title, description and (optionally) rows in the panel on the right of a page, with
-        an optional button in its top right corner.
+        an optional button in its top right corner. Returns the box holding the rows, if any.
+
+        animate=False skips the panel's fade-in, for redrawing what's already shown.
         """
         info = page.WB_SettingInfo
         if info is None:
@@ -1192,10 +1196,11 @@ class ModsScreen:
             if widget is not None:
                 widget.SetVisibility(visible)
                 widget.SetRenderOpacity(1.0)
-        try:
-            info.PlayAnimation(info.ContentAnim, 0, 1, 0, 1, False)
-        except Exception:  # noqa: BLE001
-            logging.dev_warning(traceback.format_exc())
+        if animate:
+            try:
+                info.PlayAnimation(info.ContentAnim, 0, 1, 0, 1, False)
+            except Exception:  # noqa: BLE001
+                logging.dev_warning(traceback.format_exc())
 
         try:
             self.set_header_button(page, info, header_button)
@@ -1212,7 +1217,7 @@ class ModsScreen:
         ext.ClearChildren()
         self.detail_box = None
         if not any(s.rows for s in sections):
-            return
+            return None
 
         scroll = unrealsdk.construct_object("/Script/UMG.ScrollBox", page.WidgetTree)
         box = unrealsdk.construct_object("/Script/UMG.VerticalBox", page.WidgetTree)
@@ -1225,6 +1230,7 @@ class ModsScreen:
             logging.dev_warning(traceback.format_exc())
         self.detail_box = WeakPointer(box)
         self.build_rows(page, box, sections)
+        return box
 
     # endregion
     # region Installed tab
@@ -1255,7 +1261,7 @@ class ModsScreen:
                     if inner is not None:
                         inner(v)
                     if getattr(self, "shown_mod", None) is mod:
-                        self.show_mod(mod, i)
+                        self.show_mod(mod, i, toggled_now=True)
 
                 status.on_commit = toggled
                 rows.append(status)
@@ -1276,7 +1282,11 @@ class ModsScreen:
                 self.show_details(page, "", "", [])
                 info.SetVisibility(enum(SLATE_VISIBILITY).Collapsed)
 
-    def show_mod(self, mod: Mod, index: int) -> None:
+    def show_mod(self, mod: Mod, index: int, toggled_now: bool = False) -> None:
+        """
+        Shows a mod's details. toggled_now: redrawing it because its status was just changed - no
+        panel fade (which flickers the whole panel), and newly shown options slide in instead.
+        """
         page = self.get_page(TAB_INSTALLED)
         if page is None:
             return
@@ -1304,11 +1314,21 @@ class ModsScreen:
             shown = [Section("", [status]), *sections]
         else:
             shown = [Section("", [status])]
-        self.show_details(page, mod.name, description, shown, self.uninstall_button(mod))
+        box = self.show_details(
+            page,
+            mod.name,
+            description,
+            shown,
+            self.uninstall_button(mod),
+            animate=not toggled_now,
+        )
+        if toggled_now and mod.is_enabled and box is not None:
+            # Everything below the status row slides in, one row after another
+            reveal_rows([box.GetChildAt(i) for i in range(1, box.GetChildrenCount())])
 
     def reshow_mod(self, mod: Mod, index: int) -> None:
         if self.is_valid() and getattr(self, "shown_mod", None) is mod:
-            self.show_mod(mod, index)
+            self.show_mod(mod, index, toggled_now=True)
 
     def set_header_button(self, page: UObject, info: UObject, spec: RowSpec | None) -> None:
         """Puts a button in the top right corner of the info panel (or removes it)."""
@@ -1695,6 +1715,48 @@ class ModsScreen:
 # region Entry point / hooks
 
 screen: ModsScreen | None = None
+
+
+REVEAL_TIME = 0.16
+REVEAL_STAGGER = 0.04
+REVEAL_OFFSET = -12.0
+
+
+def reveal_rows(widgets: list[UObject]) -> None:
+    """Fades and slides rows down into place, each starting a moment after the one above."""
+    rows = [WeakPointer(w) for w in widgets if w is not None]
+    if not rows:
+        return
+    start = time.monotonic()
+
+    def apply(weak: WeakPointer, t: float) -> None:
+        widget = weak()
+        if widget is None:
+            return
+        t = max(0.0, min(1.0, t))
+        eased = 1 - (1 - t) ** 3
+        widget.SetRenderOpacity(eased)
+        widget.SetRenderTranslation(make_struct("/Script/CoreUObject.Vector2D", X=0.0, Y=REVEAL_OFFSET * (1 - eased)))
+
+    def step() -> None:
+        elapsed = time.monotonic() - start
+        done = True
+        for i, weak in enumerate(rows):
+            t = (elapsed - i * REVEAL_STAGGER) / REVEAL_TIME
+            done = done and t >= 1
+            try:
+                apply(weak, t)
+            except Exception:  # noqa: BLE001
+                pass
+        if not done:
+            run_on_game_thread(step)
+
+    for weak in rows:
+        try:
+            apply(weak, 0.0)
+        except Exception:  # noqa: BLE001
+            pass
+    run_on_game_thread(step)
 
 
 def find_menu_master(main_menu: UObject) -> UObject | None:
